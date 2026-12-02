@@ -170,7 +170,7 @@ function cardHtml(deal) {
   const media = deal.image
     ? `<div class="card-media"><img src="${escapeHtml(deal.image)}" alt="" loading="lazy"
          referrerpolicy="no-referrer" onerror="this.closest('.card-media').classList.add('noimg');this.remove();"></div>`
-    : `<div class="card-media noimg" aria-hidden="true"></div>`;
+    : "";
 
   const flags = [];
   if (isNew) flags.push('<span class="flag">NEW</span>');
