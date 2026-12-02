@@ -126,16 +126,23 @@ _CUR_UNIT = re.compile(
     re.IGNORECASE,
 )
 _MANWON = re.compile(r"(\d+(?:\.\d+)?)\s*만\s*원")          # 85.14만원
+_MAN = re.compile(r"(\d+(?:\.\d+)?)\s*만(?![개명원])")       # 26.9만 / 41만원대
 _WON = re.compile(r"(\d{1,3}(?:,\d{3})+|\d{3,})\s*원")      # 19,350원
 _BARE_IN_PAREN = re.compile(r"[(\[]\s*(\d{1,3}(?:,\d{3})+)\s*(?:/|,)")  # (153,430 / 무료배송)
 
 
-def extract_price(title: str) -> tuple[int | None, str | None]:
+def extract_price(title: str) -> tuple[int | float | None, str | None]:
     """제목에서 가격을 뽑아 (값, 통화) 로 돌려준다. 통화는 'KRW' 또는 'USD'."""
     m = _MANWON.search(title)
     if m:
         value = int(round(float(m.group(1)) * 10_000))
         if value >= MIN_PRICE_KRW:
+            return value, "KRW"
+
+    m = _MAN.search(title)
+    if m:
+        value = int(round(float(m.group(1)) * 10_000))
+        if value >= 10_000:
             return value, "KRW"
 
     for m in _WON.finditer(title):
@@ -153,7 +160,7 @@ def extract_price(title: str) -> tuple[int | None, str | None]:
     if m:
         raw = m.group(1) or m.group(2)
         if raw:
-            value = int(round(float(raw)))
+            value = round(float(raw), 2)
             if value >= 1:
                 return value, "USD"
 
@@ -454,7 +461,17 @@ def merge(existing: dict[str, dict[str, Any]], fresh: Iterable[dict[str, Any]], 
         previous.setdefault("first_seen", posted or to_iso(now))
         merged[deal_id_] = previous
 
-    deals = list(merged.values())
+    # 목록에 계속 걸려 있는 오래된 글도 이 기간을 넘기면 내린다
+    def too_old(deal: dict[str, Any]) -> bool:
+        stamp = deal.get("posted_at")
+        if not stamp:
+            return False
+        try:
+            return datetime.fromisoformat(stamp) < cutoff
+        except ValueError:
+            return False
+
+    deals = [d for d in merged.values() if not too_old(d)]
 
     def sort_key(deal: dict[str, Any]) -> str:
         return deal.get("posted_at") or deal.get("first_seen") or ""

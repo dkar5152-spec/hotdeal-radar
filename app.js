@@ -66,7 +66,8 @@ const escapeHtml = (text = "") =>
 function formatPrice(deal) {
   if (!deal.price) return { text: "가격 정보 없음", cls: "none" };
   if (deal.currency === "USD") {
-    return { text: "$" + deal.price.toLocaleString("en-US"), cls: "usd" };
+    const digits = Number.isInteger(deal.price) ? 0 : 2;
+    return { text: "$" + deal.price.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: 2 }), cls: "usd" };
   }
   return { text: deal.price.toLocaleString("ko-KR") + "원", cls: "" };
 }
@@ -169,7 +170,7 @@ function cardHtml(deal) {
   const media = deal.image
     ? `<div class="card-media"><img src="${escapeHtml(deal.image)}" alt="" loading="lazy"
          referrerpolicy="no-referrer" onerror="this.closest('.card-media').classList.add('noimg');this.remove();"></div>`
-    : `<div class="card-media noimg" aria-hidden="true">🏷️</div>`;
+    : `<div class="card-media noimg" aria-hidden="true"></div>`;
 
   const flags = [];
   if (isNew) flags.push('<span class="flag">NEW</span>');
