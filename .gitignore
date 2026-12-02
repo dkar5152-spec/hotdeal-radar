@@ -1,0 +1,23 @@
+# ── 비밀정보는 절대 커밋하지 않습니다 ──
+.env
+.env.*
+coupang-api.json
+**/coupang-api.json
+secrets.json
+**/secrets*.json
+*.pem
+*.key
+token.txt
+
+# ── 파이썬 ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# ── 편집기/OS ──
+.DS_Store
+.idea/
+.vscode/
+*.log
