@@ -233,7 +233,8 @@ a { color: inherit; }
   transition: transform .35s ease;
 }
 .card:hover .card-media img { transform: scale(1.04); }
-.card-media.noimg { display: grid; place-items: center; font-size: 34px; opacity: .35; }
+.card-media.noimg { display: grid; place-items: center; }
+.card-media.noimg::after { content: "🏷️"; font-size: 34px; opacity: .3; }
 
 .badges { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
 .shop {

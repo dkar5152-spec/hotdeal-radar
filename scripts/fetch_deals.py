@@ -290,7 +290,11 @@ def normalize_url(url: str) -> str:
 
 def fetch_ppomppu(board: str) -> list[dict[str, Any]]:
     name = PPOMPPU_BOARDS.get(board, board)
-    resp = get(f"https://www.ppomppu.co.kr/rss.php?id={board}")
+    try:
+        resp = get(f"https://www.ppomppu.co.kr/rss.php?id={board}")
+    except RuntimeError:
+        # https 가 막힌 환경(해외 러너 등)에서는 http 로 한 번 더 시도
+        resp = get(f"http://www.ppomppu.co.kr/rss.php?id={board}")
     root = BeautifulSoup(resp.content, "xml")
     if root.find("rss") is None:  # 방어적 처리
         root = BeautifulSoup(resp.text, "html.parser")
