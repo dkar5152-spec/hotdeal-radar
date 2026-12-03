@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# 검색 로봇이 수집해도 되는 공개 페이지만 안내합니다.
+Sitemap: https://dkar5152-spec.github.io/hotdeal-radar/sitemap.xml
