@@ -31,6 +31,13 @@
   python scripts/fetch_deals.py --only clien -v
   python scripts/fetch_deals.py --no-coupang          # 쿠팡 연동 없이 수집
   python scripts/fetch_deals.py --resolve 10          # 판매처 주소 확인 건수 조절
+  python scripts/fetch_deals.py --no-telegram         # 텔레그램 알림 없이 수집만
+
+텔레그램 알림 (3단계)
+  · TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID 가 **둘 다** 있으면 이번 실행의 신규 딜을
+    최대 5건 골라 채널(@hotdeal_2026kr)에 카드로 보냅니다. 없으면 조용히 건너뜁니다.
+  · 이미 보낸 딜 id 는 data/deals.json 의 telegram.sent_ids 에 남겨 다시 보내지 않습니다.
+  · 메시지 형식·테스트: python scripts/notify_telegram.py --dry-run
 """
 
 from __future__ import annotations
@@ -53,6 +60,7 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coupang as coupang_api  # noqa: E402  (로컬 모듈: scripts/coupang.py)
+import notify_telegram  # noqa: E402  (로컬 모듈: scripts/notify_telegram.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "deals.json"
@@ -656,14 +664,18 @@ def resolve_product_links(
 # ---------------------------------------------------------------------------
 # 병합 및 저장
 # ---------------------------------------------------------------------------
-def load_existing() -> dict[str, dict[str, Any]]:
+def load_payload() -> dict[str, Any]:
     if not DATA_FILE.exists():
         return {}
     try:
         payload = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return {}
-    return {d["id"]: d for d in payload.get("deals", []) if d.get("id")}
+    return payload if isinstance(payload, dict) else {}
+
+
+def load_existing() -> dict[str, dict[str, Any]]:
+    return {d["id"]: d for d in load_payload().get("deals", []) if d.get("id")}
 
 
 def merge(existing: dict[str, dict[str, Any]], fresh: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
@@ -766,6 +778,9 @@ def main() -> int:
     parser.add_argument("--verbose", "-v", action="store_true", help="수집 과정 상세 출력")
     parser.add_argument("--no-coupang", action="store_true", help="쿠팡 파트너스 연동 없이 수집")
     parser.add_argument("--resolve", type=int, default=None, help=f"게시글 판매처 주소 확인 건수(기본 {RESOLVE_LIMIT})")
+    parser.add_argument("--no-telegram", action="store_true", help="텔레그램 알림 없이 수집만")
+    parser.add_argument("--telegram-limit", type=int, default=notify_telegram.MAX_PER_RUN,
+                        help=f"한 번에 보낼 텔레그램 알림 최대 건수(기본 {notify_telegram.MAX_PER_RUN})")
     args = parser.parse_args()
 
     now = datetime.now(KST)
@@ -814,8 +829,10 @@ def main() -> int:
             return 0
         return 1
 
-    existing = load_existing()
+    previous_payload = load_payload()
+    existing = {d["id"]: d for d in previous_payload.get("deals", []) if d.get("id")}
     deals = merge(existing, fresh, now)
+    new_deals = [d for d in deals if d["id"] not in existing]
 
     # ── 쿠팡 상품 → 내 수익 단축 링크 (게시글 판매처 주소 확인 후) ────
     converted = 0
@@ -843,6 +860,52 @@ def main() -> int:
     }
 
     payload = build_payload(deals, statuses, now, coupang_info=coupang_info)
+    # 이전 실행의 발송 이력(sent_ids)을 이어받아 중복 발송을 막는다
+    if isinstance(previous_payload.get("telegram"), dict):
+        payload["telegram"] = dict(previous_payload["telegram"])
+
+    # ── 텔레그램 알림 (토큰·채널이 둘 다 있을 때만, 신규 딜 최대 5건) ──────
+    telegram_sent: list[str] = []
+    telegram_state: dict[str, Any] = {
+        "enabled": notify_telegram.is_configured(),
+        "new_last_run": len(new_deals),
+    }
+    if args.dry_run:
+        if new_deals:
+            print(
+                f"[telegram] 신규 {len(new_deals)}건 → 미리보기만(발송 안 함)",
+                file=sys.stderr,
+            )
+    elif args.no_telegram:
+        print("[telegram] --no-telegram: 발송 건너뜀", file=sys.stderr)
+    elif not notify_telegram.is_configured():
+        pass  # 환경변수가 없으면 조용히 건너뜀
+    elif new_deals:
+        try:
+            telegram_sent, message = notify_telegram.notify(
+                new_deals,
+                notify_telegram.load_sent_ids(previous_payload),
+                limit=args.telegram_limit,
+                now=now,
+            )
+            if message is None:
+                print("[telegram] 보낼 신규 딜 없음(이미 발송됨/품절)", file=sys.stderr)
+            else:
+                print(
+                    f"[telegram] 발송 완료 {len(telegram_sent)}건 · message_id={message.get('message_id')}",
+                    file=sys.stderr,
+                )
+        except notify_telegram.TelegramError as exc:
+            print(f"[warn] 텔레그램 발송 실패: {exc}", file=sys.stderr)
+    else:
+        print("[telegram] 이번 실행 신규 딜 0건 → 건너뜀", file=sys.stderr)
+
+    # 발송에 성공한 id만 상태에 기록한다(중복 발송 방지 — data/deals.json 에 함께 저장·커밋)
+    notify_telegram.update_state(payload, telegram_sent, now=now)
+    payload["telegram"].update(telegram_state)
+    if telegram_sent:
+        payload["telegram"]["last_sent_count"] = len(telegram_sent)
+
 
     print(
         f"총 {payload['count']}건 (24시간 내 {payload['fresh_24h']}건) · "

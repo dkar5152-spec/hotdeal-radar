@@ -19,6 +19,7 @@
 ├── data/deals.json                   # 수집 결과 (Actions가 자동 커밋)
 ├── scripts/fetch_deals.py            # 수집 스크립트 (게시판 + 쿠팡 골드박스)
 ├── scripts/coupang.py                # 쿠팡 파트너스 Open API 클라이언트(HMAC 서명 · 딜링크)
+├── scripts/notify_telegram.py         # 신규 핫딜 텔레그램 채널 알림(중복 방지 · 카드 메시지)
 ├── requirements.txt
 └── .github/workflows/update-deals.yml  # 매시간 자동 수집 워크플로우
 ```
@@ -88,7 +89,11 @@ python -m http.server 8000             # http://localhost:8000 에서 화면 확
    - `deeplink` API 는 `AFFSDP` 주소가 아니라 `https://www.coupang.com/vp/products/<productId>` 를 받아야 동작합니다. 판매 종료 등으로 변환되지 않으면 응답의 `lptag` 만 내 태그로 바꾼 제휴 링크를 씁니다.
    - 키는 **GitHub Actions Secrets**에만 둡니다: `Settings → Secrets and variables → Actions` → `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`. 키가 없으면 이 기능만 꺼지고 사이트는 그대로 동작합니다.
    - 대가성 문구(“이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.”)를 상단 고지·골드박스 영역·푸터에 표시합니다.
-2. **텔레그램 알림 봇** — 새 딜 중 추천·가격 조건을 넘는 것만 채널로 발송(`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+2. **텔레그램 알림 봇 — 완료 (2026-12-03)**
+   - `scripts/notify_telegram.py` + `fetch_deals.py` 연동. `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 가 **둘 다** 있을 때만 동작하고, 없으면 조용히 건너뜁니다.
+   - 실행마다 **새로 들어온 딜만** 최대 5건(쿠팡 골드박스 우선 → 추천·댓글 반응순 → 최신순) 카드로 채널에 보냅니다. 보낸 딜 id는 `data/deals.json` 의 `telegram.sent_ids` 에 남겨 다시 보내지 않습니다.
+   - 메시지에는 제목·가격·쇼핑몰·배지·바로가기 링크, 하단 `전체 핫딜 보기` 링크, 쿠팡 링크가 포함되면 대가성 문구가 들어갑니다.
+   - 미리보기: `python scripts/notify_telegram.py --dry-run` · 단독 발송 테스트: `--test 2`
 3. **유입 채널 확장** — 검색 유입용 상품별 정적 페이지 생성, 메타태그/사이트맵, 커뮤니티 공유용 요약 카드.
 
 ## 고지
