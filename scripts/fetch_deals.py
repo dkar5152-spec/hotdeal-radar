@@ -926,7 +926,11 @@ def main() -> int:
     tmp = DATA_FILE.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, DATA_FILE)
-    print(f"저장 완료: {DATA_FILE.relative_to(ROOT)}", file=sys.stderr)
+    try:
+        shown = DATA_FILE.relative_to(ROOT)
+    except ValueError:  # 테스트에서 저장 경로를 바꿔 끼운 경우
+        shown = DATA_FILE
+    print(f"저장 완료: {shown}", file=sys.stderr)
     return 0
 
 

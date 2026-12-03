@@ -187,6 +187,7 @@ def build_message(deals: list[dict[str, Any]], now: datetime | None = None) -> s
 
     footer_lines = [f'🛍 <a href="{_attr(SITE_URL)}">전체 핫딜 보기</a> · 뽐뿌·클리앙·쿠팡 골드박스 실시간']
     if any(is_affiliate(deal) for deal in deals):
+        footer_lines.append("")
         footer_lines.append(_esc(DISCLOSURE))
     footer = "\n".join(footer_lines)
 
