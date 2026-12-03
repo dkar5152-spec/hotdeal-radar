@@ -10,7 +10,7 @@
 <meta property="og:description" content="매시간 자동 갱신되는 국내 핫딜 큐레이션">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
-<link rel="stylesheet" href="style.css?v=20261203b">
+<link rel="stylesheet" href="style.css?v=20261203c">
 </head>
 <body>
 <a class="skip" href="#list">본문으로 바로가기</a>
@@ -49,12 +49,23 @@
 <main class="wrap">
   <section class="hero">
     <h1>지금 뜨는 핫딜만 모았습니다</h1>
-    <p>뽐뿌 · 클리앙 알뜰구매를 <strong id="refreshLabel">매시간</strong> 자동 수집해 정리합니다. 광고·홍보 성격의 글도 섞여 있을 수 있으니 결제 전 가격을 꼭 확인하세요.</p>
+    <p>뽐뿌 · 클리앙 알뜰구매 · 쿠팡 골드박스를 <strong id="refreshLabel">매시간</strong> 자동 수집해 정리합니다. 광고·홍보 성격의 글도 섞여 있을 수 있으니 결제 전 가격을 꼭 확인하세요.</p>
     <div class="stats" id="stats">
       <span class="stat"><b id="statTotal">–</b> 전체 딜</span>
       <span class="stat"><b id="statFresh">–</b> 24시간 새 딜</span>
       <span class="stat"><b id="statUpdated">–</b> 마지막 수집</span>
     </div>
+  </section>
+
+  <!-- 쿠팡 골드박스: 쿠팡 파트너스 Open API 로 받은 오늘의 특가 (키가 없으면 자동으로 숨김) -->
+  <section class="goldbox" id="goldboxSection" hidden aria-labelledby="goldboxTitle">
+    <div class="goldbox-head">
+      <h2 id="goldboxTitle">🎁 쿠팡 골드박스 특가</h2>
+      <span class="goldbox-count" id="goldboxCount"></span>
+    </div>
+    <p class="goldbox-sub">쿠팡이 오늘 고른 특가입니다. 가격·재고는 쿠팡 기준이며, 링크를 누르면 쿠팡 상품 페이지로 이동합니다.</p>
+    <div class="goldbox-track" id="goldboxTrack" role="list"></div>
+    <p class="goldbox-disclosure">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
   </section>
 
   <section class="controls" aria-label="검색 및 필터">
@@ -106,11 +117,12 @@
 <footer class="footer">
   <div class="footer-inner">
     <p><strong>핫딜레이더</strong> · 국내 공개 핫딜 게시판을 주기적으로 수집하는 개인 프로젝트입니다.</p>
-    <p class="muted">수집원: 뽐뿌 RSS, 클리앙 알뜰구매 · 데이터는 <a href="data/deals.json">deals.json</a> (JSON)으로 공개됩니다. 가격·재고·혜택은 판매처 사정에 따라 달라질 수 있습니다.</p>
+    <p class="muted">수집원: 뽐뿌 RSS, 클리앙 알뜰구매, 쿠팡 골드박스 · 데이터는 <a href="data/deals.json">deals.json</a> (JSON)으로 공개됩니다. 가격·재고·혜택은 판매처 사정에 따라 달라질 수 있습니다.</p>
+    <p class="partner-disclosure">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
     <p class="muted">문의·삭제 요청: 저장소 이슈로 알려 주세요.</p>
   </div>
 </footer>
 
-<script src="app.js?v=20261203b" defer></script>
+<script src="app.js?v=20261203c" defer></script>
 </body>
 </html>

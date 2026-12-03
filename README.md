@@ -17,7 +17,8 @@
 ├── style.css                         # 다크/라이트 테마, 반응형 UI
 ├── app.js                            # JSON 로딩 · 필터 · 검색 · 렌더링
 ├── data/deals.json                   # 수집 결과 (Actions가 자동 커밋)
-├── scripts/fetch_deals.py            # 수집 스크립트
+├── scripts/fetch_deals.py            # 수집 스크립트 (게시판 + 쿠팡 골드박스)
+├── scripts/coupang.py                # 쿠팡 파트너스 Open API 클라이언트(HMAC 서명 · 딜링크)
 ├── requirements.txt
 └── .github/workflows/update-deals.yml  # 매시간 자동 수집 워크플로우
 ```
@@ -26,9 +27,9 @@
 
 ```
 [뽐뿌 RSS] ─┐
-            ├─→ fetch_deals.py ─→ data/deals.json ─→ GitHub Pages(index.html) ─→ 방문자
-[클리앙 게시판] ┘        ▲
-                        └── GitHub Actions (매시 07분, cron)
+[클리앙 게시판] ├─→ fetch_deals.py ─→ data/deals.json ─→ GitHub Pages(index.html) ─→ 방문자
+[쿠팡 골드박스] ┘        ▲                              ▲
+(파트너스 Open API)      └── GitHub Actions (매시 07분, cron) ── Secrets: COUPANG_ACCESS_KEY / SECRET_KEY
 ```
 
 ## 수집원
@@ -39,6 +40,7 @@
 | 뽐뿌 · 쇼핑뽐뿌 | `https://www.ppomppu.co.kr/rss.php?id=pmarket` | 공식 RSS |
 | 뽐뿌 · 해외뽐뿌 | `https://www.ppomppu.co.kr/rss.php?id=ppomppu4` | 공식 RSS |
 | 클리앙 · 알뜰구매 | `https://www.clien.net/service/board/jirum` | 목록 HTML 2페이지 |
+| 쿠팡 · 골드박스 | `…/openapi/v1/products/goldbox` | 쿠팡 파트너스 Open API (키 필요) |
 
 - 한 곳이 막히거나 구조가 바뀌어도 나머지 수집원으로 계속 동작합니다(수집 상태는 `deals.json`의 `sources`에 기록).
 - 요청은 매시간 수집원당 1~2회, 요청 사이 1.5초 지연을 둡니다. 개인 프로젝트 수준의 가벼운 사용을 전제로 합니다.
@@ -57,6 +59,8 @@ python -m http.server 8000             # http://localhost:8000 에서 화면 확
 ## 화면 기능
 
 - 실시간 카드 목록(썸네일·쇼핑몰 배지·가격·출처·등록 시간·추천수)
+- **쿠팡 골드박스 특가 줄** — 쿠팡 파트너스 API로 받은 오늘의 특가를 상단에 가로 스크롤로 노출(키가 없으면 자동으로 숨김)
+- 수익 링크 카드에는 `쿠팡 파트너스` 배지, 버튼은 `쿠팡에서 보기 ↗` 로 쿠팡 상품 페이지에 연결
 - 쇼핑몰 필터: **전체 / 쿠팡 / 네이버 / 기타** (+ 자주 올라오는 쇼핑몰 자동 칩)
 - 검색(제목·쇼핑몰·태그), 정렬(최신순 / 추천순 / 가격 낮은순)
 - 다크·라이트 테마 전환(브라우저 설정 존중, 선택값 저장)
@@ -78,7 +82,12 @@ python -m http.server 8000             # http://localhost:8000 에서 화면 확
 
 ## 2단계 로드맵
 
-1. **쿠팡 파트너스 API 연동** — Actions Secrets에 `COUPANG_ACCESS_KEY` / `COUPANG_SECRET_KEY` 등록 → 파트너스 상품을 별도 섹션으로 수집, 제휴 링크 자동 생성.
+1. **쿠팡 파트너스 API 연동 — 완료 (2026-12-03)**
+   - `scripts/coupang.py`가 골드박스 특가를 받아 오고, 상품마다 **내 파트너스 단축 링크**(`link.coupang.com/a/…`)를 붙입니다.
+   - 뽐뿌 · 클리앙 게시글은 상세 페이지에서 **실제 판매처 주소**를 읽어(뽐뿌 ‘바로가기’의 base64 target, 클리앙 `span.outlink`) 쿠팡 상품이면 정규 상품 URL 로 바꿔 수익 링크로 변환합니다. 한 번 확인한 글은 `links_checked_at`으로 표시해 다시 읽지 않습니다(실행당 기본 25건).
+   - `deeplink` API 는 `AFFSDP` 주소가 아니라 `https://www.coupang.com/vp/products/<productId>` 를 받아야 동작합니다. 판매 종료 등으로 변환되지 않으면 응답의 `lptag` 만 내 태그로 바꾼 제휴 링크를 씁니다.
+   - 키는 **GitHub Actions Secrets**에만 둡니다: `Settings → Secrets and variables → Actions` → `COUPANG_ACCESS_KEY`, `COUPANG_SECRET_KEY`. 키가 없으면 이 기능만 꺼지고 사이트는 그대로 동작합니다.
+   - 대가성 문구(“이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.”)를 상단 고지·골드박스 영역·푸터에 표시합니다.
 2. **텔레그램 알림 봇** — 새 딜 중 추천·가격 조건을 넘는 것만 채널로 발송(`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
 3. **유입 채널 확장** — 검색 유입용 상품별 정적 페이지 생성, 메타태그/사이트맵, 커뮤니티 공유용 요약 카드.
 

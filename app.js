@@ -26,6 +26,9 @@ const el = {
   themeIcon: document.getElementById("themeIcon"),
   resetFilters: document.getElementById("resetFilters"),
   retry: document.getElementById("retry"),
+  goldboxSection: document.getElementById("goldboxSection"),
+  goldboxTrack: document.getElementById("goldboxTrack"),
+  goldboxCount: document.getElementById("goldboxCount"),
 };
 
 const state = {
@@ -91,6 +94,50 @@ function shopClass(deal) {
   if (deal.shop_group === "coupang") return "shop coupang";
   if (deal.shop_group === "naver") return "shop naver";
   return "shop";
+}
+
+/* 제휴(수익) 링크로 나가는 카드인지 — 쿠팡 파트너스 고지 대상 */
+function partnerBadge(deal) {
+  if (!deal.affiliate_url) return "";
+  return '<span class="flag partner">쿠팡 파트너스</span>';
+}
+
+/* ── 쿠팡 골드박스 줄 ─────────────────────── */
+function goldboxCardHtml(deal) {
+  const price = formatPrice(deal);
+  const href = deal.affiliate_url || deal.url;
+  const tags = deal.tags || [];
+  const rocket = tags.includes("로켓배송") ? '<span class="gcard-badge rocket">로켓배송</span>' : "";
+  const category = deal.category ? `<span class="gcard-badge">${escapeHtml(deal.category)}</span>` : "";
+  const media = deal.image
+    ? `<img src="${escapeHtml(deal.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"
+         onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'gcard-noimg',textContent:'🔥'}))">`
+    : '<div class="gcard-noimg">🔥</div>';
+  return `
+  <article class="gcard" role="listitem">
+    <a class="gcard-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer nofollow">
+      <div class="gcard-media">${media}</div>
+      <div class="gcard-body">
+        <div class="gcard-badges">${rocket}${category}</div>
+        <p class="gcard-title">${escapeHtml(deal.title)}</p>
+        <p class="gcard-price ${price.cls}">${price.text}</p>
+      </div>
+    </a>
+  </article>`;
+}
+
+function renderGoldbox() {
+  const rows = state.deals
+    .filter((deal) => deal.is_goldbox)
+    .sort((a, b) => (a.goldbox_rank || 99) - (b.goldbox_rank || 99));
+  if (!el.goldboxSection || !el.goldboxTrack) return;
+  if (!rows.length) {
+    el.goldboxSection.hidden = true;
+    return;
+  }
+  el.goldboxSection.hidden = false;
+  el.goldboxCount.textContent = `${rows.length}개 · 매시간 갱신`;
+  el.goldboxTrack.innerHTML = rows.map(goldboxCardHtml).join("");
 }
 
 /* ── 필터 칩 ──────────────────────────────── */
@@ -175,11 +222,16 @@ function cardHtml(deal) {
   const flags = [];
   if (isNew) flags.push('<span class="flag">NEW</span>');
   if (deal.sold_out) flags.push('<span class="flag soldout">품절</span>');
+  flags.push(partnerBadge(deal));
 
   const tags = (deal.tags || []).slice(0, 3)
     .map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("");
 
   const votes = deal.votes > 0 ? `<span class="votes">👍 ${deal.votes}</span><span class="sep">·</span>` : "";
+
+  // 수익 링크가 있으면 ‘쿠팡에서 보기’가 그 링크로 나간다(제목 링크는 원문 게시글).
+  const ctaHref = deal.affiliate_url || deal.url;
+  const ctaLabel = deal.affiliate_url ? "쿠팡에서 보기 ↗" : "바로가기 ↗";
 
   return `
   <article class="card">
@@ -203,7 +255,7 @@ function cardHtml(deal) {
         <span>${timeAgo(deal.posted_at)}</span>
       </div>
       <div class="card-foot">
-        <a class="buy" href="${escapeHtml(deal.url)}" target="_blank" rel="noopener noreferrer nofollow">바로가기 ↗</a>
+        <a class="buy${deal.affiliate_url ? " partner" : ""}" href="${escapeHtml(ctaHref)}" target="_blank" rel="noopener noreferrer nofollow">${ctaLabel}</a>
       </div>
     </div>
   </article>`;
@@ -240,7 +292,10 @@ function updateStatus(meta, ok = true) {
   const sources = (meta.sources || []).filter((s) => s.ok).map((s) => s.name);
   if (sources.length) {
     document.getElementById("refreshLabel").textContent = "매시간";
-    el.live.title = `수집원: ${sources.join(", ")}`;
+    const coupang = meta.coupang && meta.coupang.enabled
+      ? ` · 쿠팡 파트너스 링크 ${(meta.coupang.affiliate_links ?? 0).toLocaleString("ko-KR")}건`
+      : "";
+    el.live.title = `수집원: ${sources.join(", ")}${coupang}`;
   }
 }
 
@@ -257,6 +312,7 @@ async function load({ silent = false } = {}) {
     state.meta = data;
     buildChips();
     render();
+    renderGoldbox();
     updateStatus(data);
     el.skeleton.hidden = true;
     el.errorBox.hidden = true;

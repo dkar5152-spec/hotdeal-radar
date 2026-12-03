@@ -11,34 +11,48 @@
      · pmarket  : 쇼핑뽐뿌
      · ppomppu4 : 해외뽐뿌
   2. 클리앙 알뜰구매 - https://www.clien.net/service/board/jirum
+  3. 쿠팡 골드박스 - 쿠팡 파트너스 Open API (환경변수 키가 있을 때만)
 
 설계 원칙
   · 서버비 0원: 이 스크립트를 GitHub Actions가 매시간 실행하고 결과 JSON만 커밋합니다.
-  · 비밀정보 없음: API 키/계정 정보는 이 저장소에 두지 않습니다. (2단계에서 Actions Secrets 사용)
+  · 비밀정보 없음: API 키/계정 정보는 이 저장소에 두지 않습니다. (Actions Secrets 의 환경변수로만 사용)
   · 예의 있는 수집: 요청 사이 지연, 짧은 타임아웃, 실패 시 기존 데이터 보존.
   · 한 수집원이 막히거나 구조가 바뀌어도 나머지로 계속 동작합니다.
+
+쿠팡 파트너스 연동 (2단계)
+  · COUPANG_ACCESS_KEY / COUPANG_SECRET_KEY 가 있으면
+    ① 골드박스 특가를 수집하고 ② 딜의 실제 판매처 주소가 쿠팡 상품이면
+    정규 상품 URL 로 바꾼 뒤 내 수익 단축 링크(link.coupang.com/a/…)로 변환합니다.
+  · 키가 없으면 이 기능만 조용히 꺼지고 기존 수집·표시는 그대로 동작합니다.
 
 사용법
   python scripts/fetch_deals.py            # 수집 후 data/deals.json 갱신
   python scripts/fetch_deals.py --dry-run  # 파일을 쓰지 않고 결과만 출력
   python scripts/fetch_deals.py --only clien -v
+  python scripts/fetch_deals.py --no-coupang          # 쿠팡 연동 없이 수집
+  python scripts/fetch_deals.py --resolve 10          # 판매처 주소 확인 건수 조절
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
 import re
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
 import requests
 from bs4 import BeautifulSoup
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coupang as coupang_api  # noqa: E402  (로컬 모듈: scripts/coupang.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "deals.json"
@@ -53,6 +67,10 @@ DELAY_BETWEEN_REQUESTS = 1.5  # 초
 MAX_AGE_DAYS = 7              # 이보다 오래된 딜은 보관하지 않음
 MAX_DEALS = 400               # 데이터 파일 최대 보관 개수
 MIN_PRICE_KRW = 100           # 1+1, 2개 같은 숫자를 가격으로 오인하지 않도록 하는 하한
+
+# 쿠팡 수익 링크 변환: 한 번 실행에 확인할 게시글 수 / 확인 대상으로 볼 최근 기간
+RESOLVE_LIMIT = 25
+RESOLVE_MAX_AGE_DAYS = 3
 
 _session = requests.Session()
 _session.headers.update(
@@ -416,6 +434,226 @@ def fetch_clien(pages: int = 2) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# 수집원 3: 쿠팡 골드박스 (쿠팡 파트너스 Open API)
+# ---------------------------------------------------------------------------
+def fetch_coupang_goldbox(client: "coupang_api.CoupangPartners", now: datetime) -> list[dict[str, Any]]:
+    """골드박스 특가를 딜 형태로 바꾼다. 상품마다 내 수익 단축 링크를 붙인다."""
+    products = client.goldbox()
+
+    # 정규 상품 URL → 단축 링크 (한 번에 최대 10건씩 알아서 나뉨)
+    canonical = [
+        coupang_api.canonical_product_url(item["productId"])
+        for item in products
+        if item.get("productId")
+    ]
+    shortened = client.deeplink(canonical) if canonical else {}
+
+    deals: list[dict[str, Any]] = []
+    for item in products:
+        product_id = item.get("productId")
+        name = " ".join((item.get("productName") or "").split())
+        if not product_id or not name:
+            continue
+
+        product_url = coupang_api.canonical_product_url(product_id)
+        short = (shortened.get(product_url) or {}).get("shorten_url")
+        # 단축 링크가 안 되면 API 가 준(내 태그가 붙은) 링크를 그대로 쓴다.
+        affiliate_url = short or item.get("productUrl") or product_url
+
+        category = (item.get("categoryName") or "").strip()
+        tags = extract_tags(name, category)
+        if item.get("isRocket"):
+            tags.insert(0, "로켓배송")
+        elif item.get("isFreeShipping"):
+            tags.insert(0, "무료배송")
+        if category and category not in tags:
+            tags.append(category)
+
+        price = item.get("productPrice")
+        deals.append(
+            {
+                "id": deal_id("coupang-goldbox", f"product:{product_id}"),
+                "title": name,
+                "raw_title": name,
+                "url": affiliate_url,
+                "affiliate_url": affiliate_url,
+                "product_url": product_url,
+                "product_id": str(product_id),
+                "source": "coupang",
+                "source_name": "쿠팡 · 골드박스",
+                "shop": "쿠팡",
+                "shop_group": "coupang",
+                "price": int(round(float(price))) if price else None,
+                "currency": "KRW" if price else None,
+                "category": category,
+                "tags": tags[:4],
+                "author": "",
+                "votes": 0,
+                "comments": 0,
+                "views": 0,
+                "image": item.get("productImage") or "",
+                "summary": f"쿠팡 골드박스 특가 · {category}" if category else "쿠팡 골드박스 특가",
+                "sold_out": False,
+                "posted_at": to_iso(now),
+                "is_goldbox": True,
+                "goldbox_rank": item.get("rank"),
+                "affiliate": True,
+            }
+        )
+    return deals
+
+
+# ---------------------------------------------------------------------------
+# 쿠팡 상품 링크 -> 내 수익 링크 변환 (뽐뿌/클리앙 게시글에서 실제 판매처 주소 추출)
+# ---------------------------------------------------------------------------
+def _decode_ppomppu_scrap(href: str) -> str | None:
+    """뽐뿌 '바로가기' 링크의 target(base64)을 풀어 실제 판매처 주소를 얻는다."""
+    match = re.search(r"[?&](?:amp;)?target=([A-Za-z0-9+/=%]+)", href)
+    if not match:
+        return None
+    raw = urllib.parse.unquote(match.group(1))
+    try:
+        decoded = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "ignore")
+    except Exception:
+        return None
+    return decoded if decoded.startswith("http") else None
+
+
+def fetch_shop_target(deal: dict[str, Any]) -> str | None:
+    """게시글 상세를 읽어 실제 판매처(상품) 주소를 찾는다."""
+    resp = get(deal["url"], expect="html")
+    resp.encoding = resp.apparent_encoding or "euc-kr"
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    source = deal.get("source")
+    if source == "ppomppu":
+        node = soup.select_one(".scrap_bx_txt a")
+        target = _decode_ppomppu_scrap(node.get("href", "")) if node else None
+        if target:
+            return target
+        direct = soup.select_one('a[href*="coupang.com"]')
+        return direct.get("href") if direct else None
+
+    if source == "clien":
+        article = soup.select_one("article.post") or soup.select_one("div.post_article") or soup
+        for anchor in article.select("span.outlink a, a[href]"):
+            href = (anchor.get("href") or "").strip()
+            if not href.startswith("http"):
+                continue
+            host = urllib.parse.urlparse(href).netloc.lower()
+            if host.endswith("clien.net"):
+                continue
+            return href
+
+    found = re.search(r"https?://[^\s\"'<>]*coupang\.com/(?:vp/)?products/\d+", resp.text)
+    return found.group(0) if found else None
+
+
+def rebuild_partner_link(url: str | None, tag: str | None) -> str | None:
+    """deeplink 로 변환되지 않는 상품은 제휴 링크(AFFSDP)의 lptag 만 내 태그로 바꿔 쓴다.
+
+    쿠팡 파트너스 응답(landingUrl)과 같은 형식이며, 상품이 내려간 경우에도 클릭이 끊기지 않는다.
+    """
+    if not url or not tag:
+        return None
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    page_key = (query.get("pageKey") or [None])[0]
+    if not page_key:
+        return None
+    params: dict[str, str] = {"lptag": tag, "pageKey": page_key}
+    for key in ("itemId", "vendorItemId"):
+        value = (query.get(key) or [None])[0]
+        if value:
+            params[key] = value
+    return "https://link.coupang.com/re/AFFSDP?" + urllib.parse.urlencode(params)
+
+
+def resolve_product_links(
+    deals: list[dict[str, Any]],
+    client: "coupang_api.CoupangPartners",
+    limit: int,
+    now: datetime,
+    *,
+    verbose: bool = False,
+) -> int:
+    """아직 확인하지 않은 게시글의 판매처 주소를 읽고, 쿠팡 상품이면 수익 링크로 바꾼다."""
+    cutoff = now - timedelta(days=RESOLVE_MAX_AGE_DAYS)
+
+    def is_target(deal: dict[str, Any]) -> bool:
+        if deal.get("source") not in ("ppomppu", "clien"):
+            return False
+        if deal.get("links_checked_at"):
+            return False
+        stamp = deal.get("posted_at")
+        if not stamp:
+            return True
+        try:
+            return datetime.fromisoformat(stamp) >= cutoff
+        except ValueError:
+            return True
+
+    pending = [deal for deal in deals if is_target(deal)]
+    pending.sort(key=lambda d: d.get("posted_at") or "", reverse=True)
+    pending = pending[: max(0, limit)]
+    if not pending:
+        return 0
+
+    # 1단계: 게시글에서 실제 판매처 주소 읽기
+    coupang_deals: list[tuple[dict[str, Any], str]] = []
+    for deal in pending:
+        try:
+            target = fetch_shop_target(deal)
+        except Exception as exc:  # 한 게시글 실패가 전체를 막지 않도록
+            target = None
+            if verbose:
+                print(f"  [skip] {deal['url']}: {exc}", file=sys.stderr)
+        deal["links_checked_at"] = to_iso(now)
+        if target:
+            deal["target_url"] = target
+            product_id = coupang_api.product_id_from_url(target)
+            if product_id:
+                coupang_deals.append((deal, product_id))
+        time.sleep(DELAY_BETWEEN_REQUESTS / 2)
+
+    if not coupang_deals:
+        print(f"  판매처 주소 {len(pending)}건 확인 · 쿠팡 상품 0건", file=sys.stderr)
+        return 0
+
+    # 2단계: 쿠팡 상품 주소를 내 단축 링크로 변환
+    canonical = {pid: coupang_api.canonical_product_url(pid) for _, pid in coupang_deals}
+    shortened = client.deeplink(canonical.values())
+
+    converted = 0
+    for deal, product_id in coupang_deals:
+        affiliate_url = None
+        method = None
+        match = shortened.get(canonical[product_id])
+        if match:
+            affiliate_url, method = match["shorten_url"], "deeplink"
+        else:
+            rebuilt = rebuild_partner_link(deal.get("target_url"), client.partner_tag)
+            if rebuilt:  # 판매 종료 등으로 단축 링크를 못 만든 경우 → 내 태그 제휴 링크
+                affiliate_url, method = rebuilt, "tag-rewrite"
+        if not affiliate_url:
+            continue  # 상품 주소를 알아도 수익 링크를 만들 수 없으면 게시글 링크 유지
+        deal["product_id"] = product_id
+        deal["product_url"] = canonical[product_id]
+        deal["affiliate_url"] = affiliate_url
+        deal["affiliate"] = True
+        deal["affiliate_source"] = method
+        if deal.get("shop_group") != "coupang":
+            deal["shop"] = "쿠팡"
+            deal["shop_group"] = "coupang"
+        converted += 1
+
+    print(
+        f"  판매처 주소 {len(pending)}건 확인 · 쿠팡 상품 {len(coupang_deals)}건 · 수익 링크 {converted}건 변환",
+        file=sys.stderr,
+    )
+    return converted
+
+
+# ---------------------------------------------------------------------------
 # 병합 및 저장
 # ---------------------------------------------------------------------------
 def load_existing() -> dict[str, dict[str, Any]]:
@@ -444,6 +682,13 @@ def merge(existing: dict[str, dict[str, Any]], fresh: Iterable[dict[str, Any]], 
                 deal["currency"] = previous.get("currency")
             deal["summary"] = deal.get("summary") or previous.get("summary", "")
             deal["image"] = deal.get("image") or previous.get("image", "")
+            # 골드박스는 매시간 다시 받아오므로 "올린 시각"은 처음 본 시각을 유지
+            if deal.get("is_goldbox") and previous.get("posted_at"):
+                deal["posted_at"] = previous["posted_at"]
+            # 수익 링크·판매처 주소·확인 시각 같은 부가 정보는 다음 실행으로 이어준다
+            for key in ("affiliate_url", "product_url", "product_id", "target_url", "links_checked_at", "affiliate", "affiliate_source"):
+                if not deal.get(key) and previous.get(key):
+                    deal[key] = previous[key]
         else:
             deal["first_seen"] = to_iso(now)
         merged[deal["id"]] = deal
@@ -480,7 +725,13 @@ def merge(existing: dict[str, dict[str, Any]], fresh: Iterable[dict[str, Any]], 
     return deals[:MAX_DEALS]
 
 
-def build_payload(deals: list[dict[str, Any]], statuses: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+def build_payload(
+    deals: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    now: datetime,
+    *,
+    coupang_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     cutoff_24h = now - timedelta(hours=24)
     fresh_24h = 0
     for deal in deals:
@@ -501,6 +752,8 @@ def build_payload(deals: list[dict[str, Any]], statuses: list[dict[str, Any]], n
         "count": len(deals),
         "fresh_24h": fresh_24h,
         "sources": statuses,
+        "coupang": coupang_info or {"enabled": False},
+        "disclosure": coupang_api.DISCLOSURE,
         "deals": deals,
     }
 
@@ -511,6 +764,8 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="출력할 최대 딜 수(테스트용)")
     parser.add_argument("--only", choices=["ppomppu", "clien"], help="한 수집원만 실행")
     parser.add_argument("--verbose", "-v", action="store_true", help="수집 과정 상세 출력")
+    parser.add_argument("--no-coupang", action="store_true", help="쿠팡 파트너스 연동 없이 수집")
+    parser.add_argument("--resolve", type=int, default=None, help=f"게시글 판매처 주소 확인 건수(기본 {RESOLVE_LIMIT})")
     args = parser.parse_args()
 
     now = datetime.now(KST)
@@ -535,6 +790,24 @@ def main() -> int:
             print(f"[fail] {label}: {exc}", file=sys.stderr)
         time.sleep(DELAY_BETWEEN_REQUESTS)
 
+    # ── 쿠팡 파트너스: 골드박스 수집 (키가 있을 때만) ────────────────
+    coupang_client = None if args.no_coupang else coupang_api.CoupangPartners.from_env()
+    coupang_ok = False
+    if coupang_client is None:
+        reason = "--no-coupang" if args.no_coupang else "키 없음(COUPANG_ACCESS_KEY/COUPANG_SECRET_KEY)"
+        print(f"[skip] 쿠팡 파트너스 연동 꺼짐: {reason}", file=sys.stderr)
+        statuses.append({"id": "coupang", "name": "쿠팡 · 골드박스", "ok": False, "fetched": 0, "error": reason})
+    elif args.only is None:
+        try:
+            items = fetch_coupang_goldbox(coupang_client, now)
+            fresh.extend(items)
+            coupang_ok = True
+            statuses.append({"id": "coupang", "name": "쿠팡 · 골드박스", "ok": True, "fetched": len(items), "error": None})
+            print(f"[ok]   쿠팡 · 골드박스: {len(items)}건", file=sys.stderr)
+        except Exception as exc:
+            statuses.append({"id": "coupang", "name": "쿠팡 · 골드박스", "ok": False, "fetched": 0, "error": str(exc)[:200]})
+            print(f"[fail] 쿠팡 · 골드박스: {exc}", file=sys.stderr)
+
     if not fresh:
         print("수집된 딜이 없습니다. 기존 데이터를 유지합니다.", file=sys.stderr)
         if DATA_FILE.exists():
@@ -543,7 +816,33 @@ def main() -> int:
 
     existing = load_existing()
     deals = merge(existing, fresh, now)
-    payload = build_payload(deals, statuses, now)
+
+    # ── 쿠팡 상품 → 내 수익 단축 링크 (게시글 판매처 주소 확인 후) ────
+    converted = 0
+    if coupang_client is not None and args.only is None:
+        try:
+            converted = resolve_product_links(
+                deals,
+                coupang_client,
+                RESOLVE_LIMIT if args.resolve is None else args.resolve,
+                now,
+                verbose=args.verbose,
+            )
+        except Exception as exc:  # 링크 변환 실패가 전체 수집을 막지 않도록
+            print(f"[warn] 쿠팡 링크 변환 중 오류: {exc}", file=sys.stderr)
+
+    affiliate_links = sum(1 for deal in deals if deal.get("affiliate_url"))
+    goldbox_count = sum(1 for deal in deals if deal.get("is_goldbox"))
+    coupang_info = {
+        "enabled": coupang_client is not None,
+        "partner_tag": (coupang_client.partner_tag if coupang_client else None),
+        "goldbox": goldbox_count,
+        "affiliate_links": affiliate_links,
+        "converted_last_run": converted,
+        "goldbox_ok": coupang_ok,
+    }
+
+    payload = build_payload(deals, statuses, now, coupang_info=coupang_info)
 
     print(
         f"총 {payload['count']}건 (24시간 내 {payload['fresh_24h']}건) · "
