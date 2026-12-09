@@ -61,6 +61,7 @@ from bs4 import BeautifulSoup
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coupang as coupang_api  # noqa: E402  (로컬 모듈: scripts/coupang.py)
 import notify_telegram  # noqa: E402  (로컬 모듈: scripts/notify_telegram.py)
+import render_static  # noqa: E402  (로컬 모듈: scripts/render_static.py — 검색봇용 정적 스냅샷)
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "deals.json"
@@ -781,6 +782,7 @@ def main() -> int:
     parser.add_argument("--no-telegram", action="store_true", help="텔레그램 알림 없이 수집만")
     parser.add_argument("--telegram-limit", type=int, default=notify_telegram.MAX_PER_RUN,
                         help=f"한 번에 보낼 텔레그램 알림 최대 건수(기본 {notify_telegram.MAX_PER_RUN})")
+    parser.add_argument("--no-static", action="store_true", help="검색봇용 정적 스냅샷(index.html·sitemap.xml) 갱신 생략")
     args = parser.parse_args()
 
     now = datetime.now(KST)
@@ -931,6 +933,24 @@ def main() -> int:
     except ValueError:  # 테스트에서 저장 경로를 바꿔 끼운 경우
         shown = DATA_FILE
     print(f"저장 완료: {shown}", file=sys.stderr)
+
+    # ── 검색봇용 정적 스냅샷(index.html · sitemap.xml) 갱신 ──────────────
+    # index.html 은 JS 로 목록을 그리므로, 크롤러가 읽을 수 있는 정적 목록을 함께 갱신한다.
+    if not args.no_static:
+        try:
+            summary = render_static.render(quiet=not args.verbose)
+            if os.environ.get("GITHUB_ACTIONS") == "true" and (summary["html_changed"] or summary["sitemap_changed"]):
+                # 워크플로는 data/deals.json 만 커밋하므로(index.html 은 대상 아님), 여기서 직접 올린다.
+                stamp_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+                render_static.commit_and_push(
+                    [render_static.INDEX_FILE, render_static.SITEMAP_FILE],
+                    f"chore(seo): 정적 핫딜 스냅샷 {summary['items']}건 갱신 {stamp_utc}",
+                    quiet=not args.verbose,
+                )
+        except SystemExit as exc:  # 표시가 없거나 딜이 비었을 때 — 수집 결과 자체는 유지
+            print(f"[warn] 정적 스냅샷 갱신 건너뜀: {exc}", file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001  정적 갱신 실패가 수집을 막지 않도록
+            print(f"[warn] 정적 스냅샷 갱신 실패: {exc}", file=sys.stderr)
     return 0
 
 

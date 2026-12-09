@@ -1,4 +1,4 @@
-/* 핫딜레이더 — data/deals.json 을 읽어 카드 목록을 그립니다.
+/* 핫딜레이더 — data/deals.json 을 읽어 딜 목록을 그립니다.
    상태: data/deals.json?v=<timestamp> 로 캐시를 우회해 매시간 갱신본을 받습니다. */
 
 const DATA_URL = "data/deals.json";
@@ -14,6 +14,7 @@ const el = {
   search: document.getElementById("search"),
   searchClear: document.getElementById("searchClear"),
   chips: document.getElementById("chips"),
+  category: document.getElementById("category"),
   sort: document.getElementById("sort"),
   resultCount: document.getElementById("resultCount"),
   statTotal: document.getElementById("statTotal"),
@@ -23,7 +24,6 @@ const el = {
   liveText: document.getElementById("liveText"),
   reload: document.getElementById("reload"),
   themeToggle: document.getElementById("themeToggle"),
-  themeIcon: document.getElementById("themeIcon"),
   resetFilters: document.getElementById("resetFilters"),
   retry: document.getElementById("retry"),
   goldboxSection: document.getElementById("goldboxSection"),
@@ -34,29 +34,28 @@ const el = {
 const state = {
   deals: [],
   meta: null,
-  group: "all",   // all | coupang | naver | other | shop:<이름>
+  group: "all",      // all | coupang | naver | other | shop:<이름>
+  category: "all",
   query: "",
   sort: "new",
 };
 
-/* ── 테마 ─────────────────────────────────── */
+/* ── 테마 (기본은 화이트, 선택은 저장) ────── */
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
-  el.themeIcon.textContent = theme === "light" ? "☀️" : "🌙";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "light" ? "#f6f7fb" : "#0b0f14");
+  if (meta) meta.setAttribute("content", theme === "light" ? "#ffffff" : "#131417");
   try { localStorage.setItem("hotdeal:theme", theme); } catch (_) {}
 }
 
 function initTheme() {
   let saved = null;
   try { saved = localStorage.getItem("hotdeal:theme"); } catch (_) {}
-  const prefersLight = window.matchMedia("(prefers-color-scheme: light)").matches;
-  applyTheme(saved || (prefersLight ? "light" : "dark"));
+  applyTheme(saved === "dark" ? "dark" : "light");
 }
 
 el.themeToggle.addEventListener("click", () => {
-  const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
   applyTheme(next);
 });
 
@@ -66,11 +65,17 @@ const escapeHtml = (text = "") =>
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[ch]));
 
+const THUMB_PLACEHOLDER =
+  '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5A1.5 1.5 0 0 1 5 3h10a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 17H5a1.5 1.5 0 0 1-1.5-1.5v-11Zm2 .5v7.2l2.6-2.6 2.1 2.1 3-3 2.3 2.3V5H5.5Z"/></svg>';
+
 function formatPrice(deal) {
   if (!deal.price) return { text: "가격 정보 없음", cls: "none" };
   if (deal.currency === "USD") {
     const digits = Number.isInteger(deal.price) ? 0 : 2;
-    return { text: "$" + deal.price.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: 2 }), cls: "usd" };
+    return {
+      text: "$" + deal.price.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: 2 }),
+      cls: "usd",
+    };
   }
   return { text: deal.price.toLocaleString("ko-KR") + "원", cls: "" };
 }
@@ -90,16 +95,17 @@ function timeAgo(iso, now = Date.now()) {
   return new Date(iso).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
 }
 
-function shopClass(deal) {
-  if (deal.shop_group === "coupang") return "shop coupang";
-  if (deal.shop_group === "naver") return "shop naver";
-  return "shop";
+function shopBadge(deal) {
+  const cls = deal.shop_group === "coupang" ? "badge coupang"
+    : deal.shop_group === "naver" ? "badge naver" : "badge";
+  return `<span class="${cls}">${escapeHtml(deal.shop || "기타")}</span>`;
 }
 
-/* 제휴(수익) 링크로 나가는 카드인지 — 쿠팡 파트너스 고지 대상 */
-function partnerBadge(deal) {
-  if (!deal.affiliate_url) return "";
-  return '<span class="flag partner">쿠팡 파트너스</span>';
+function fmtTimeLabel(iso) {
+  if (!iso) return "–";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "–";
+  return date.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 /* ── 쿠팡 골드박스 줄 ─────────────────────── */
@@ -108,11 +114,12 @@ function goldboxCardHtml(deal) {
   const href = deal.affiliate_url || deal.url;
   const tags = deal.tags || [];
   const rocket = tags.includes("로켓배송") ? '<span class="gcard-badge rocket">로켓배송</span>' : "";
-  const category = deal.category ? `<span class="gcard-badge">${escapeHtml(deal.category)}</span>` : "";
-  const media = deal.image
-    ? `<img src="${escapeHtml(deal.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"
-         onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'gcard-noimg',textContent:'🔥'}))">`
-    : '<div class="gcard-noimg">🔥</div>';
+  const category = deal.category && deal.category !== "로켓배송"
+    ? `<span class="gcard-badge">${escapeHtml(deal.category)}</span>` : "";
+  // 이미지가 없거나 깨지면 뒤에 깔린 회색 면이 그대로 보인다(별도 아이콘 없이 담백하게).
+  const media = `<div class="gcard-noimg"></div>` + (deal.image
+    ? `<img src="${escapeHtml(deal.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+    : "");
   return `
   <article class="gcard" role="listitem">
     <a class="gcard-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer nofollow">
@@ -136,11 +143,11 @@ function renderGoldbox() {
     return;
   }
   el.goldboxSection.hidden = false;
-  el.goldboxCount.textContent = `${rows.length}개 · 매시간 갱신`;
+  el.goldboxCount.textContent = `${rows.length}개`;
   el.goldboxTrack.innerHTML = rows.map(goldboxCardHtml).join("");
 }
 
-/* ── 필터 칩 ──────────────────────────────── */
+/* ── 쇼핑몰 탭 ────────────────────────────── */
 function buildChips() {
   const counts = { all: state.deals.length, coupang: 0, naver: 0 };
   const shops = new Map();
@@ -158,38 +165,78 @@ function buildChips() {
     { key: "other", label: "기타", count: rest },
   ];
 
-  // 기타 안에서 눈에 띄는 쇼핑몰은 별도 칩으로 (개수 많은 순 5개)
+  // 기타 안에서 눈에 띄는 쇼핑몰은 별도 탭으로 (개수 많은 순 4개)
   const extra = [...shops.entries()]
-    .filter(([name, n]) => !["쿠팡", "네이버", "기타"].includes(name) && n >= 2)
+    .filter(([name, n]) => !["쿠팡", "네이버", "기타"].includes(name) && n >= 3)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
+    .slice(0, 4)
     .map(([name, n]) => ({ key: `shop:${name}`, label: name, count: n }));
 
   el.chips.innerHTML = [...base, ...extra].map((chip) => `
-    <button class="chip" role="tab" data-key="${escapeHtml(chip.key)}"
-      aria-selected="${state.group === chip.key}">
-      ${escapeHtml(chip.label)}<span class="n">${chip.count}</span>
-    </button>`).join("");
+    <button class="tab" role="tab" data-key="${escapeHtml(chip.key)}"
+      aria-selected="${state.group === chip.key}">${escapeHtml(chip.label)}<span class="n">${chip.count}</span></button>`).join("");
+}
+
+/* ── 카테고리 셀렉트 ──────────────────────── */
+const SHIPPING_TAGS = new Set(["로켓배송", "무료배송", "로켓프레시", "쿠팡", "네이버"]);
+
+function buildCategories() {
+  const counts = new Map();
+  for (const deal of state.deals) {
+    for (const tag of deal.tags || []) {
+      if (SHIPPING_TAGS.has(tag)) continue;
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+    const category = (deal.category || "").trim();
+    if (category && !SHIPPING_TAGS.has(category) && category.length <= 8) {
+      counts.set(category, (counts.get(category) || 0) + 1);
+    }
+  }
+  const options = [...counts.entries()]
+    .filter(([, n]) => n >= 3)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12);
+
+  const keep = state.category;
+  el.category.innerHTML = ['<option value="all">전체</option>']
+    .concat(options.map(([name, n]) => `<option value="${escapeHtml(name)}">${escapeHtml(name)} (${n})</option>`))
+    .join("");
+  el.category.value = options.some(([name]) => name === keep) ? keep : "all";
+  state.category = el.category.value;
 }
 
 el.chips.addEventListener("click", (event) => {
-  const chip = event.target.closest(".chip");
+  const chip = event.target.closest(".tab");
   if (!chip) return;
   state.group = chip.dataset.key;
-  document.querySelectorAll(".chip").forEach((node) => {
+  el.chips.querySelectorAll(".tab").forEach((node) => {
     node.setAttribute("aria-selected", String(node === chip));
   });
+  render();
+});
+
+el.category.addEventListener("change", () => {
+  state.category = el.category.value;
+  render();
+});
+
+el.sort.addEventListener("change", () => {
+  state.sort = el.sort.value;
   render();
 });
 
 /* ── 렌더 ─────────────────────────────────── */
 function visibleDeals() {
   const query = state.query.trim().toLowerCase();
-  let rows = state.deals.filter((deal) => {
+  const rows = state.deals.filter((deal) => {
     if (state.group === "coupang" && deal.shop_group !== "coupang") return false;
     if (state.group === "naver" && deal.shop_group !== "naver") return false;
     if (state.group === "other" && (deal.shop_group === "coupang" || deal.shop_group === "naver")) return false;
     if (state.group.startsWith("shop:") && deal.shop !== state.group.slice(5)) return false;
+    if (state.category !== "all") {
+      const tags = deal.tags || [];
+      if (!tags.includes(state.category) && (deal.category || "").trim() !== state.category) return false;
+    }
     if (!query) return true;
     const haystack = [deal.title, deal.shop, deal.source_name, ...(deal.tags || []), deal.category]
       .join(" ").toLowerCase();
@@ -211,97 +258,87 @@ function visibleDeals() {
   return rows;
 }
 
-function cardHtml(deal) {
+function dealHtml(deal) {
   const price = formatPrice(deal);
   const isNew = deal.first_seen && Date.now() - new Date(deal.first_seen).getTime() < NEW_WINDOW_MS;
-  const media = deal.image
-    ? `<div class="card-media"><img src="${escapeHtml(deal.image)}" alt="" loading="lazy"
-         referrerpolicy="no-referrer" onerror="this.closest('.card-media').classList.add('noimg');this.remove();"></div>`
-    : "";
+
+  const tags = (deal.tags || [])
+    .filter((tag) => !SHIPPING_TAGS.has(tag) || tag === "로켓배송")
+    .slice(0, 2)
+    .map((tag) => `<span class="badge tag">${escapeHtml(tag)}</span>`)
+    .join("");
 
   const flags = [];
-  if (isNew) flags.push('<span class="flag">NEW</span>');
-  if (deal.sold_out) flags.push('<span class="flag soldout">품절</span>');
-  flags.push(partnerBadge(deal));
+  if (isNew) flags.push('<span class="badge new">NEW</span>');
+  if (deal.sold_out) flags.push('<span class="badge soldout">품절</span>');
 
-  const tags = (deal.tags || []).slice(0, 3)
-    .map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("");
+  const media = `<div class="deal-thumb">${THUMB_PLACEHOLDER}${deal.image
+    ? `<img src="${escapeHtml(deal.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+    : ""}</div>`;
 
-  const votes = deal.votes > 0 ? `<span class="votes">👍 ${deal.votes}</span><span class="sep">·</span>` : "";
-
-  // 수익 링크가 있으면 ‘쿠팡에서 보기’가 그 링크로 나간다(제목 링크는 원문 게시글).
+  // 수익 링크가 있으면 ‘쿠팡에서 보기’가 그 링크로 나간다(행 전체는 원문 게시글).
   const ctaHref = deal.affiliate_url || deal.url;
-  const ctaLabel = deal.affiliate_url ? "쿠팡에서 보기 ↗" : "바로가기 ↗";
+  const ctaLabel = deal.affiliate_url ? "쿠팡에서 보기" : "게시글 보기";
+  const votes = deal.votes > 0 ? `<span class="deal-votes">추천 ${deal.votes}</span>` : "";
 
   return `
-  <article class="card">
-    ${media}
-    <div class="card-body">
-      <div class="badges" style="position:static;padding:0;">
-        <span class="${shopClass(deal)}">${escapeHtml(deal.shop)}</span>
-        ${flags.join("")}
-      </div>
-      <h2 class="card-title">
-        <a href="${escapeHtml(deal.url)}" target="_blank" rel="noopener noreferrer nofollow">${escapeHtml(deal.title)}</a>
-      </h2>
-      <div class="price-row">
-        <span class="price ${price.cls}">${price.text}</span>
-      </div>
-      ${tags ? `<div class="tags">${tags}</div>` : ""}
-      <div class="card-meta">
-        ${votes}
-        <span>${escapeHtml(deal.source_name || deal.source)}</span>
-        <span class="sep">·</span>
-        <span>${timeAgo(deal.posted_at)}</span>
-      </div>
-      <div class="card-foot">
-        <a class="buy${deal.affiliate_url ? " partner" : ""}" href="${escapeHtml(ctaHref)}" target="_blank" rel="noopener noreferrer nofollow">${ctaLabel}</a>
+  <li class="deal">
+    <div class="deal-inner">
+      <a class="deal-hit" href="${escapeHtml(deal.url)}" target="_blank" rel="noopener noreferrer nofollow">
+        <span class="sr-only">${escapeHtml(deal.title)}</span>
+      </a>
+      ${media}
+      <div class="deal-body">
+        <div class="deal-badges">
+          ${shopBadge(deal)}${flags.join("")}${tags}
+        </div>
+        <p class="deal-title">${escapeHtml(deal.title)}</p>
+        <div class="deal-foot">
+          <span class="deal-price ${price.cls}">${price.text}</span>
+          <span class="deal-meta">${escapeHtml(deal.source_name || deal.source)} · ${timeAgo(deal.posted_at)}</span>
+          ${votes}
+          <a class="deal-cta" href="${escapeHtml(ctaHref)}" target="_blank" rel="noopener noreferrer nofollow">${ctaLabel}</a>
+        </div>
       </div>
     </div>
-  </article>`;
+  </li>`;
 }
 
 function render() {
   const rows = visibleDeals();
   el.resultCount.textContent = `핫딜 ${rows.length.toLocaleString("ko-KR")}건`;
-  el.list.innerHTML = rows.map(cardHtml).join("");
+  el.list.innerHTML = rows.map(dealHtml).join("");
   el.empty.hidden = rows.length !== 0;
   el.list.hidden = rows.length === 0;
 }
 
 /* ── 데이터 ───────────────────────────────── */
-function updateStatus(meta, ok = true) {
+function updateStatus(meta) {
   if (!meta) {
-    el.live.className = "live fail";
+    el.live.className = "status fail";
     el.liveText.textContent = "연결 실패";
     return;
   }
   const updated = new Date(meta.generated_at);
   const ageMs = Date.now() - updated.getTime();
   const stale = ageMs > 3 * 60 * 60 * 1000;
-  el.live.className = "live" + (stale ? " stale" : "");
+  el.live.className = "status" + (stale ? " stale" : "");
   el.liveText.textContent = stale
     ? `마지막 수집 ${timeAgo(meta.generated_at)}`
-    : `실시간 · ${timeAgo(meta.generated_at)} 갱신`;
+    : `${timeAgo(meta.generated_at)} 갱신`;
 
   el.statTotal.textContent = (meta.count ?? meta.deals?.length ?? 0).toLocaleString("ko-KR");
   el.statFresh.textContent = (meta.fresh_24h ?? 0).toLocaleString("ko-KR");
-  el.statUpdated.textContent = updated.toLocaleString("ko-KR", {
-    month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
-  });
+  el.statUpdated.textContent = fmtTimeLabel(meta.generated_at);
+
   const sources = (meta.sources || []).filter((s) => s.ok).map((s) => s.name);
-  if (sources.length) {
-    document.getElementById("refreshLabel").textContent = "매시간";
-    const coupang = meta.coupang && meta.coupang.enabled
-      ? ` · 쿠팡 파트너스 링크 ${(meta.coupang.affiliate_links ?? 0).toLocaleString("ko-KR")}건`
-      : "";
-    el.live.title = `수집원: ${sources.join(", ")}${coupang}`;
-  }
+  if (sources.length) el.live.title = `수집원: ${sources.join(", ")}`;
 }
 
 async function load({ silent = false } = {}) {
   if (!silent) {
     el.skeleton.hidden = false;
+    el.list.hidden = true;
     el.errorBox.hidden = true;
   }
   try {
@@ -311,10 +348,12 @@ async function load({ silent = false } = {}) {
     state.deals = Array.isArray(data.deals) ? data.deals : [];
     state.meta = data;
     buildChips();
+    buildCategories();
     render();
     renderGoldbox();
     updateStatus(data);
     el.skeleton.hidden = true;
+    el.list.hidden = state.deals.length === 0;
     el.errorBox.hidden = true;
   } catch (error) {
     console.error(error);
@@ -323,10 +362,10 @@ async function load({ silent = false } = {}) {
       el.list.hidden = true;
       el.empty.hidden = true;
       el.errorBox.hidden = false;
-      el.errorText.textContent = `deals.json 을 읽지 못했습니다 (${error.message}). GitHub Actions가 아직 한 번도 돌지 않았다면 데이터가 비어 있을 수 있습니다.`;
-      updateStatus(null, false);
+      el.errorText.textContent = `핫딜 데이터를 읽지 못했습니다 (${error.message}). 잠시 후 새로고침해 주세요.`;
+      updateStatus(null);
     } else {
-      el.live.className = "live fail";
+      el.live.className = "status fail";
       el.liveText.textContent = "새로고침 실패";
     }
   }
@@ -351,20 +390,17 @@ el.searchClear.addEventListener("click", () => {
   el.search.focus();
 });
 
-el.sort.addEventListener("change", () => {
-  state.sort = el.sort.value;
-  render();
-});
-
 el.reload.addEventListener("click", () => load({ silent: false }));
 el.retry.addEventListener("click", () => load({ silent: false }));
 
 el.resetFilters.addEventListener("click", () => {
   state.group = "all";
+  state.category = "all";
   state.query = "";
   el.search.value = "";
   el.searchClear.hidden = true;
-  document.querySelectorAll(".chip").forEach((node) => {
+  el.category.value = "all";
+  el.chips.querySelectorAll(".tab").forEach((node) => {
     node.setAttribute("aria-selected", String(node.dataset.key === "all"));
   });
   render();

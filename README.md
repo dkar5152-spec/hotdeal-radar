@@ -1,4 +1,4 @@
-# 🔥 핫딜레이더 (Hotdeal Radar)
+# 핫딜레이더 (Hotdeal Radar)
 
 국내 공개 핫딜 게시판(뽐뿌 RSS · 클리앙 알뜰구매)을 **매시간 자동 수집**해 한 화면에 보여주는
 실시간 핫딜·최저가 큐레이션 사이트입니다.
@@ -13,11 +13,13 @@
 ## 구조
 
 ```
-├── index.html                        # 웹 화면
-├── style.css                         # 다크/라이트 테마, 반응형 UI
+├── index.html                        # 웹 화면 (정적 핫딜 목록 포함)
+├── style.css                         # 화이트 기본 + 다크 테마, 반응형 UI
 ├── app.js                            # JSON 로딩 · 필터 · 검색 · 렌더링
 ├── data/deals.json                   # 수집 결과 (Actions가 자동 커밋)
 ├── scripts/fetch_deals.py            # 수집 스크립트 (게시판 + 쿠팡 골드박스)
+├── scripts/render_static.py          # 검색봇용 정적 스냅샷(index.html·sitemap.xml) 생성
+├── scripts/make_og_image.py          # 공유 카드(assets/og-image.png) 생성
 ├── scripts/coupang.py                # 쿠팡 파트너스 Open API 클라이언트(HMAC 서명 · 딜링크)
 ├── scripts/notify_telegram.py         # 신규 핫딜 텔레그램 채널 알림(중복 방지 · 카드 메시지)
 ├── requirements.txt
@@ -59,15 +61,27 @@ python -m http.server 8000             # http://localhost:8000 에서 화면 확
 
 ## 화면 기능
 
-- 실시간 카드 목록(썸네일·쇼핑몰 배지·가격·출처·등록 시간·추천수)
+- 컴팩트한 딜 목록(썸네일·쇼핑몰 배지·태그·가격·출처·등록 시간·추천수) — 모바일 1열, 데스크톱 2열
 - **쿠팡 골드박스 특가 줄** — 쿠팡 파트너스 API로 받은 오늘의 특가를 상단에 가로 스크롤로 노출(키가 없으면 자동으로 숨김)
-- 수익 링크 카드에는 `쿠팡 파트너스` 배지, 버튼은 `쿠팡에서 보기 ↗` 로 쿠팡 상품 페이지에 연결
-- 쇼핑몰 필터: **전체 / 쿠팡 / 네이버 / 기타** (+ 자주 올라오는 쇼핑몰 자동 칩)
+- 수익 링크에는 `쿠팡에서 보기` 버튼(쿠팡 상품 페이지로 이동, 행 전체는 원문 게시글로 이동)
+- 쇼핑몰 탭: **전체 / 쿠팡 / 네이버 / 기타** (+ 자주 올라오는 쇼핑몰 자동 탭), 카테고리 셀렉트
 - 검색(제목·쇼핑몰·태그), 정렬(최신순 / 추천순 / 가격 낮은순)
-- 다크·라이트 테마 전환(브라우저 설정 존중, 선택값 저장)
-- 모바일 2열 · 데스크톱 다열 반응형 그리드
+- 화이트 기본 테마 + 다크 테마 전환(선택값 저장)
 - 상단 **대가성 고지** 영역(제휴 마케팅 수수료 안내)
 - 5분마다 자동 새로고침, 새 데이터는 `NEW` 배지 표시
+
+## 검색 노출(SEO) 구조
+
+`index.html` 은 `data/deals.json` 을 JS로 그리기 때문에, 크롤러가 JS를 실행하지 않으면 본문이 비어 보입니다.
+그래서 최신 핫딜 40건(쿠팡 골드박스 최대 12건 + 게시판 최신순)을 **정적 HTML 목록**으로 `index.html` 안에 심어 둡니다.
+
+- 생성: `python scripts/render_static.py` (검증: `--check`)
+- 갱신 위치
+  - `index.html` 의 `<!-- STATIC_DEALS:START … END -->` 사이
+  - `index.html` `<head>` 의 `<!-- STATIC_JSONLD:START … END -->` (schema.org `ItemList`)
+  - `sitemap.xml` 의 `<lastmod>`
+- `fetch_deals.py` 가 `data/deals.json` 을 저장한 뒤 자동으로 호출합니다(`--no-static` 로 생략 가능).
+- 워크플로는 `data/deals.json` 만 커밋하는 구조라, **Actions 러너에서는 `render_static.py` 가 직접 index.html·sitemap.xml 을 커밋·푸시**합니다(워크플로 파일은 건드리지 않음).
 
 ## 보안 원칙
 
@@ -94,7 +108,10 @@ python -m http.server 8000             # http://localhost:8000 에서 화면 확
    - 실행마다 **새로 들어온 딜만** 최대 5건(쿠팡 골드박스 우선 → 추천·댓글 반응순 → 최신순) 카드로 채널에 보냅니다. 보낸 딜 id는 `data/deals.json` 의 `telegram.sent_ids` 에 남겨 다시 보내지 않습니다.
    - 메시지에는 제목·가격·쇼핑몰·배지·바로가기 링크, 하단 `전체 핫딜 보기` 링크, 쿠팡 링크가 포함되면 대가성 문구가 들어갑니다.
    - 미리보기: `python scripts/notify_telegram.py --dry-run` · 단독 발송 테스트: `--test 2`
-3. **유입 채널 확장** — 검색 유입용 상품별 정적 페이지 생성, 메타태그/사이트맵, 커뮤니티 공유용 요약 카드.
+3. **유입 채널 확장** — 진행 중 (2026-12-10)
+   - 검색 유입용 정적 핫딜 목록(40건)을 `index.html` 에 생성 — `scripts/render_static.py`
+   - ItemList 구조화 데이터, `sitemap.xml` lastmod 자동 갱신
+   - 남은 일: 상품별 개별 정적 페이지, 커뮤니티 공유용 요약 카드
 
 ## 고지
 
