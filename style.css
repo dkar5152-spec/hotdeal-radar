@@ -59,6 +59,9 @@ body {
 
 a { color: inherit; }
 
+/* hidden 속성이 레이아웃 규칙(display:grid 등)에 덮이지 않도록 */
+[hidden] { display: none !important; }
+
 button { font-family: inherit; }
 
 .sr-only {
