@@ -13,8 +13,33 @@
 </head>
 <body>
   <div class="stage">
-    <div class="phone"><iframe src="https://dkar5152-spec.github.io/hotdeal-radar/?v=m1" title="모바일 화면 1"></iframe></div>
-    <div class="phone"><iframe src="https://dkar5152-spec.github.io/hotdeal-radar/?v=m2#list" title="모바일 화면 2"></iframe></div>
+    <div class="phone"><iframe data-src="https://dkar5152-spec.github.io/hotdeal-radar/" title="모바일 화면 1"></iframe></div>
+    <div class="phone"><iframe data-src="https://dkar5152-spec.github.io/hotdeal-radar/" title="모바일 화면 2"></iframe></div>
   </div>
+  <script>
+    // 캐시된 옛 CSS/HTML 이 걸리지 않도록 매번 새 쿼리를 붙인다(스크린샷용 임시 페이지).
+    document.querySelectorAll('iframe[data-src]').forEach(function (frame) {
+      frame.src = frame.dataset.src + '?v=' + Date.now();
+    });
+
+    // 두 번째 폰은 목록 구역까지 내려서 보여준다(목록은 앱 스크립트가 그린 뒤에 스크롤).
+    function scrollSecond() {
+      var second = document.querySelectorAll('iframe')[1];
+      try {
+        var w = second.contentWindow, d = w.document;
+        var list = d.getElementById('list');
+        if (list && list.children.length) {
+          w.scrollTo(0, list.getBoundingClientRect().top + w.scrollY - 90);
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      if (scrollSecond() || tries > 25) clearInterval(timer);
+    }, 250);
+  </script>
 </body>
 </html>
