@@ -383,6 +383,7 @@ html[data-theme="dark"] .icon-button .icon-moon { display: none; }
 .deal-price {
   font-size: 15.5px; font-weight: 800; letter-spacing: -0.5px;
   color: var(--accent); font-variant-numeric: tabular-nums;
+  white-space: nowrap; flex: 0 0 auto;
 }
 .deal-price.usd { color: #2f6fed; }
 .deal-price.none { font-size: 12px; font-weight: 500; color: var(--text-3); }
@@ -390,7 +391,10 @@ html[data-theme="dark"] .icon-button .icon-moon { display: none; }
   color: var(--text-3); font-size: 11.5px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
-.deal-votes { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
+.deal-votes {
+  color: var(--text-2); font-size: 11.5px; font-weight: 600;
+  white-space: nowrap; flex: 0 0 auto;
+}
 .deal-cta {
   position: relative; z-index: 2;
   margin-left: auto; align-self: center;
@@ -540,6 +544,7 @@ html[data-theme="dark"] .icon-button .icon-moon { display: none; }
   .deal-title { font-size: 13.5px; }
   .deal-price { font-size: 15px; }
   .deal-cta { padding: 5px 8px; font-size: 11.5px; }
+  .deal-votes { display: none; }
   .tools-list a::after { display: none; }
   .tool-desc { display: none; }
   .footer-inner { padding: 20px 16px 32px; }
