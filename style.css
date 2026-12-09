@@ -377,8 +377,8 @@ html[data-theme="dark"] .icon-button .icon-moon { display: none; }
   overflow: hidden; word-break: keep-all;
 }
 .deal-foot {
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px;
-  margin-top: 1px;
+  display: flex; align-items: baseline; flex-wrap: nowrap; gap: 6px;
+  margin-top: 1px; min-width: 0;
 }
 .deal-price {
   font-size: 15.5px; font-weight: 800; letter-spacing: -0.5px;
@@ -386,7 +386,10 @@ html[data-theme="dark"] .icon-button .icon-moon { display: none; }
 }
 .deal-price.usd { color: #2f6fed; }
 .deal-price.none { font-size: 12px; font-weight: 500; color: var(--text-3); }
-.deal-meta { color: var(--text-3); font-size: 11.5px; }
+.deal-meta {
+  color: var(--text-3); font-size: 11.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
 .deal-votes { color: var(--text-2); font-size: 11.5px; font-weight: 600; }
 .deal-cta {
   position: relative; z-index: 2;
@@ -528,11 +531,12 @@ html[data-theme="dark"] .icon-button .icon-moon { display: none; }
   .logo-sub { display: none; }
   .intro { padding: 22px 0 16px; }
   .intro h1 { font-size: 21px; }
-  .stats { gap: 6px 0; margin-top: 14px; font-size: 12px; }
+  .stats { gap: 4px 14px; margin-top: 14px; font-size: 12px; }
+  .stats li + li::before { display: none; }
   .goldbox { padding: 14px 12px; margin-bottom: 18px; }
   .gcard { flex: 0 0 132px; }
   .deal-inner { gap: 10px; padding: 12px 0; }
-  .deal-thumb { width: 64px; height: 64px; }
+  .deal-thumb { width: 60px; height: 60px; }
   .deal-title { font-size: 13.5px; }
   .deal-price { font-size: 15px; }
   .deal-cta { padding: 5px 8px; font-size: 11.5px; }
