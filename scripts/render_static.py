@@ -37,9 +37,10 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "deals.json"
@@ -47,6 +48,9 @@ INDEX_FILE = ROOT / "index.html"
 SITEMAP_FILE = ROOT / "sitemap.xml"
 
 SITE_URL = "https://dkar5152-spec.github.io/hotdeal-radar/"
+# 딜에 상품 이미지가 없을 때 구조화 데이터에 넣는 대표 이미지(절대 URL, 1200x630).
+# Google 판매자 목록에서 치명적인 'image 누락'이 생기지 않게 항상 이 값으로 폴백한다.
+FALLBACK_IMAGE = SITE_URL + "assets/og-image.png"
 KST = timezone(timedelta(hours=9))
 
 MAX_ITEMS = 40        # 정적 목록에 넣을 최대 딜 수
@@ -193,6 +197,41 @@ def build_deals_block(deals: list[dict[str, Any]], payload: dict[str, Any], now:
     )
 
 
+def _abs_image(value: Any) -> str:
+    """딜 이미지 값을 구조화 데이터에 넣을 수 있는 절대 http(s) URL 로 정규화한다."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("//"):
+        text = "https:" + text
+    if text.startswith("http://"):
+        return "https://" + text[len("http://"):]
+    if text.startswith("https://"):
+        return text
+    if text.startswith("/"):
+        return urljoin(SITE_URL, text.lstrip("/"))
+    return ""  # data: URI·상대경로 조각 등은 상품 이미지로 쓸 수 없음
+
+
+def _product_description(deal: dict[str, Any], price_label: str) -> str:
+    """Product.description 을 채운다. 딜 요약을 정리해 쓰고, 없으면 제목·가격으로 만든다."""
+    raw = unescape(str(deal.get("summary") or ""))
+    raw = re.sub(r"<[^>]+>", " ", raw)
+    raw = re.sub(r"\s+", " ", raw).strip()
+    if len(raw) >= 10:
+        if len(raw) > 300:
+            cut = raw[:300]
+            space = cut.rfind(" ")
+            cut = cut[:space] if space >= 200 else cut
+            return cut.rstrip(" ,·…") + "…"
+        return raw
+    shop = str(deal.get("shop") or "온라인 쇼핑몰")
+    text = f"{shop}에서 올라온 '{deal['title']}' 핫딜"
+    if price_label:
+        text += f" · 가격 {price_label}"
+    return text + " 정보입니다. 자세한 조건과 재고는 판매처 페이지에서 확인하세요."
+
+
 def build_jsonld_block(deals: list[dict[str, Any]], payload: dict[str, Any]) -> str:
     items = []
     for position, deal in enumerate(deals, start=1):
@@ -205,16 +244,25 @@ def build_jsonld_block(deals: list[dict[str, Any]], payload: dict[str, Any]) -> 
         }
         price = deal.get("price")
         if price and deal.get("currency") == "KRW":
+            price_label = _price_label(deal)
+            image = _abs_image(deal.get("image")) or FALLBACK_IMAGE
+            offer: dict[str, Any] = {
+                "@type": "Offer",
+                "price": int(price),
+                "priceCurrency": "KRW",
+                "availability": "https://schema.org/InStock",
+                "url": url,
+            }
+            shop = str(deal.get("shop") or "").strip()
+            if shop and shop != "기타":
+                offer["seller"] = {"@type": "Organization", "name": shop}
             item["item"] = {
                 "@type": "Product",
                 "name": deal["title"],
                 "url": url,
-                "offers": {
-                    "@type": "Offer",
-                    "price": int(price),
-                    "priceCurrency": "KRW",
-                    "availability": "https://schema.org/InStock",
-                },
+                "image": image,
+                "description": _product_description(deal, price_label),
+                "offers": offer,
             }
         items.append(item)
 
@@ -386,6 +434,30 @@ def check() -> int:
                 data = json.loads(match.group(1))
                 if data.get("@type") != "ItemList" or not data.get("itemListElement"):
                     problems.append("구조화 데이터 ItemList 가 비어 있습니다.")
+                else:
+                    products = 0
+                    for entry in data["itemListElement"]:
+                        product = entry.get("item") if isinstance(entry, dict) else None
+                        if not isinstance(product, dict) or product.get("@type") != "Product":
+                            continue
+                        products += 1
+                        label = f"{entry.get('position')}번({str(entry.get('name'))[:24]})"
+                        image = product.get("image")
+                        if isinstance(image, list):
+                            image = image[0] if image else ""
+                        if not image:
+                            problems.append(f"Product image 누락: {label}")
+                        elif not str(image).startswith("https://"):
+                            problems.append(f"Product image 가 절대 https URL 이 아님: {label} ({image})")
+                        if not str(product.get("description") or "").strip():
+                            problems.append(f"Product description 누락: {label}")
+                        offers = product.get("offers") or {}
+                        if not offers.get("price") or not offers.get("priceCurrency"):
+                            problems.append(f"Offer price/priceCurrency 누락: {label}")
+                    if products == 0:
+                        problems.append("구조화 데이터에 Product 항목이 없습니다.")
+                    else:
+                        print(f"[info] Product 항목 {products}건 · image 누락 0건 확인", file=sys.stderr)
             except json.JSONDecodeError as exc:
                 problems.append(f"구조화 데이터 JSON 오류: {exc}")
 
