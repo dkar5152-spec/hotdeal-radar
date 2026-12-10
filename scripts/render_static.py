@@ -40,7 +40,6 @@ from datetime import datetime, timedelta, timezone
 from html import escape, unescape
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_FILE = ROOT / "data" / "deals.json"
@@ -208,9 +207,8 @@ def _abs_image(value: Any) -> str:
         return "https://" + text[len("http://"):]
     if text.startswith("https://"):
         return text
-    if text.startswith("/"):
-        return urljoin(SITE_URL, text.lstrip("/"))
-    return ""  # data: URI·상대경로 조각 등은 상품 이미지로 쓸 수 없음
+    # 상대경로·data: URI 는 크롤러가 실제 이미지로 열 수 없어 폴백 대상으로 둔다.
+    return ""
 
 
 def _product_description(deal: dict[str, Any], price_label: str) -> str:
